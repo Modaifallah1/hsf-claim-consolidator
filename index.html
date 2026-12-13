@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HSF Claim Consolidator — Medical Acts Aggregation &amp; Validation</title>
+  <meta name="description" content="Consolidate medical procedure acts by claim code into HSF rows, pick the earliest actual date, validate per-claim and grand totals, and export a plain XLSX file." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">HSF</div>
+          <div>
+            <h1>HSF Claim Consolidator</h1>
+            <p class="subtitle">Sum medical acts per claim code into <code>HSF</code>, select earliest date, validate totals, and export plain <code>.xlsx</code>.</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" id="loadSampleBtn" class="btn btn-secondary">Load Sample Data</button>
+          <button type="button" id="resetBtn" class="btn btn-ghost hidden">Reset</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Upload & Options -->
+      <section class="card upload-section" aria-label="File Upload and Configuration">
+        <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Upload CSV or Excel file">
+          <input type="file" id="fileInput" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden />
+          <div class="drop-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <div class="drop-copy">
+            <strong id="dropTitle">Drop your CSV or Excel file here, or click to browse</strong>
+            <span id="dropSub">Supports <code>.csv</code>, <code>.xlsx</code>, <code>.xls</code> &bull; Processed 100% locally in your browser &bull; Extra columns are automatically ignored</span>
+          </div>
+        </div>
+
+        <div class="config-bar">
+          <div class="config-field hidden" id="sheetSelectGroup">
+            <label for="sheetSelect">Source Sheet</label>
+            <select id="sheetSelect"></select>
+          </div>
+          <div class="config-field">
+            <label for="procNameInput">Consolidated Act Name</label>
+            <input type="text" id="procNameInput" value="HSF" />
+          </div>
+          <div class="config-field">
+            <label for="serviceTypeInput">Service_Type</label>
+            <input type="text" id="serviceTypeInput" value="265" />
+          </div>
+          <div class="config-field">
+            <label for="outputSheetInput">Output Sheet Name</label>
+            <input type="text" id="outputSheetInput" value="New Template" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Error Alert -->
+      <div id="errorAlert" class="alert alert-error hidden" role="alert"></div>
+
+      <!-- Column Mapping Strip -->
+      <section id="mappingSection" class="card hidden" aria-label="Column Detection">
+        <div class="section-header">
+          <div>
+            <h2>Template Column Matching</h2>
+            <p class="section-desc">Matched against the 12 exact template columns. Unlisted source columns are ignored.</p>
+          </div>
+          <span id="mappingBadge" class="badge"></span>
+        </div>
+        <div id="mappingGrid" class="mapping-grid"></div>
+      </section>
+
+      <!-- Validation & KPI Summary -->
+      <section id="resultsSection" class="results-stack hidden" aria-label="Validation and Export">
+        <div id="validationBanner" class="validation-banner">
+          <div class="banner-left">
+            <div id="bannerIcon" class="banner-icon" aria-hidden="true"></div>
+            <div>
+              <h2 id="bannerTitle">Validation Status</h2>
+              <p id="bannerDetail"></p>
+            </div>
+          </div>
+          <div class="banner-actions">
+            <button type="button" id="downloadReportBtn" class="btn btn-secondary">Validation CSV</button>
+            <button type="button" id="downloadXlsxBtn" class="btn btn-primary">Download Plain .xlsx</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Input Acts &rarr; Output Claims</span>
+            <strong id="kpiRows" class="kpi-value mono">—</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Input Grand Total</span>
+            <strong id="kpiInputTotal" class="kpi-value mono">—</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Output HSF Grand Total</span>
+            <strong id="kpiOutputTotal" class="kpi-value mono">—</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Grand Total Variance</span>
+            <strong id="kpiVariance" class="kpi-value mono">—</strong>
+          </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="card tabs-card">
+          <div class="tabs-header">
+            <div class="tab-buttons" role="tablist">
+              <button type="button" class="tab-btn active" data-tab="validation" role="tab" aria-selected="true">Per-Claim Validation</button>
+              <button type="button" class="tab-btn" data-tab="preview" role="tab" aria-selected="false">Output Preview (12 Columns)</button>
+              <button type="button" class="tab-btn" data-tab="checks" role="tab" aria-selected="false">Checks &amp; Warnings <span id="checksCountBadge" class="pill-count"></span></button>
+            </div>
+            <div class="table-controls" id="tableControls">
+              <input type="search" id="searchInput" placeholder="Search CLAIM_CODE..." aria-label="Search claim code" />
+              <select id="statusFilter" aria-label="Filter by validation status">
+                <option value="all">All Claims</option>
+                <option value="pass">Passed Only</option>
+                <option value="fail">Failed Only</option>
+                <option value="warn">With Warnings</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Tab 1: Per-Claim Validation -->
+          <div id="tab-validation" class="tab-panel active" role="tabpanel">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>CLAIM_CODE</th>
+                    <th class="num">Input Acts</th>
+                    <th class="num">Input Sum</th>
+                    <th class="num">HSF Output</th>
+                    <th class="num">Difference</th>
+                    <th>Earliest Date (Final)</th>
+                    <th>Dates in Claim</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="validationTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 2: Output Preview -->
+          <div id="tab-preview" class="tab-panel" role="tabpanel">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Serial</th>
+                    <th>CLAIM_CODE</th>
+                    <th>CARD_NO</th>
+                    <th>EMPLOYEE_CODE</th>
+                    <th>ACTUAL_DATE</th>
+                    <th>Icd_Code</th>
+                    <th>Service_Type</th>
+                    <th>DISCOUNT_FLAG</th>
+                    <th>COPAY_FLAG</th>
+                    <th class="num">QTY</th>
+                    <th class="num">CLAIM_AMOUNT</th>
+                    <th>MEDICAL_PROC_NAME</th>
+                  </tr>
+                </thead>
+                <tbody id="previewTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Tab 3: Checks & Warnings -->
+          <div id="tab-checks" class="tab-panel" role="tabpanel">
+            <div id="checksPanel" class="checks-panel"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="processor.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
