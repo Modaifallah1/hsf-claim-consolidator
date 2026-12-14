@@ -137,9 +137,13 @@
       headerIdx++;
     }
 
+    const seenCounts = new Map();
     const rawHeaders = aoa[headerIdx].map((h, i) => {
-      const s = h !== null && h !== undefined ? String(h).trim() : '';
-      return s || `Column_${i + 1}`;
+      const base = h !== null && h !== undefined ? String(h).trim() : '';
+      const name = base || `Column_${i + 1}`;
+      const count = (seenCounts.get(name) || 0) + 1;
+      seenCounts.set(name, count);
+      return count === 1 ? name : `${name} (${count})`;
     });
 
     const rows = [];
@@ -155,7 +159,7 @@
 
     currentHeaders = rawHeaders;
     currentRows = rows;
-    currentMapping = P.detectColumnMapping(rawHeaders);
+    currentMapping = P.detectColumnMapping(rawHeaders, rows);
 
     renderMapping();
     runProcessing();

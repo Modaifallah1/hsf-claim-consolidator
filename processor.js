@@ -33,19 +33,47 @@
     return String(h || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
   }
 
+  function isExcelErrorOrEmpty(val) {
+    if (val === null || val === undefined) return true;
+    const s = String(val).trim();
+    if (!s) return true;
+    return /^#(N\/A|NAME\?|VALUE!|REF!|DIV\/0!|NUM!|NULL!)$/i.test(s);
+  }
+
+  function hasValidValues(sampleRows, header) {
+    if (!sampleRows || sampleRows.length === 0) return true;
+    const limit = Math.min(sampleRows.length, 50);
+    for (let i = 0; i < limit; i++) {
+      if (!isExcelErrorOrEmpty(sampleRows[i][header])) return true;
+    }
+    return false;
+  }
+
+  function stripDuplicateSuffix(h) {
+    return String(h || '').trim().replace(/\s*\(\d+\)$/, '');
+  }
+
   /**
    * Automatically maps target columns to source headers found in the file.
    */
-  function detectColumnMapping(sourceHeaders) {
+  function detectColumnMapping(sourceHeaders, sampleRows) {
     const mapping = {};
     const usedHeaders = new Set();
 
-    // Pass 1: Exact match
+    function pickBest(candidates) {
+      if (candidates.length === 0) return undefined;
+      if (candidates.length === 1 || !sampleRows) return candidates[0];
+      const populated = candidates.find(h => hasValidValues(sampleRows, h));
+      return populated !== undefined ? populated : candidates[0];
+    }
+
+    // Pass 1: Exact match (including disambiguated duplicates like "CARD_NO (2)")
     for (const target of TARGET_COLUMNS) {
-      const exact = sourceHeaders.find(h => String(h).trim() === target && !usedHeaders.has(h));
-      if (exact !== undefined) {
-        mapping[target] = exact;
-        usedHeaders.add(exact);
+      const candidates = sourceHeaders.filter(h => stripDuplicateSuffix(h) === target && !usedHeaders.has(h));
+      const chosen = pickBest(candidates);
+      if (chosen !== undefined) {
+        mapping[target] = chosen;
+        usedHeaders.add(chosen);
       }
     }
 
@@ -53,10 +81,11 @@
     for (const target of TARGET_COLUMNS) {
       if (mapping[target] !== undefined) continue;
       const lower = target.toLowerCase();
-      const match = sourceHeaders.find(h => String(h).trim().toLowerCase() === lower && !usedHeaders.has(h));
-      if (match !== undefined) {
-        mapping[target] = match;
-        usedHeaders.add(match);
+      const candidates = sourceHeaders.filter(h => stripDuplicateSuffix(h).toLowerCase() === lower && !usedHeaders.has(h));
+      const chosen = pickBest(candidates);
+      if (chosen !== undefined) {
+        mapping[target] = chosen;
+        usedHeaders.add(chosen);
       }
     }
 
@@ -64,10 +93,11 @@
     for (const target of TARGET_COLUMNS) {
       if (mapping[target] !== undefined) continue;
       const norm = normalizeHeader(target);
-      const match = sourceHeaders.find(h => normalizeHeader(h) === norm && !usedHeaders.has(h));
-      if (match !== undefined) {
-        mapping[target] = match;
-        usedHeaders.add(match);
+      const candidates = sourceHeaders.filter(h => normalizeHeader(stripDuplicateSuffix(h)) === norm && !usedHeaders.has(h));
+      const chosen = pickBest(candidates);
+      if (chosen !== undefined) {
+        mapping[target] = chosen;
+        usedHeaders.add(chosen);
       }
     }
 
